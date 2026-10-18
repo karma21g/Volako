@@ -207,6 +207,7 @@
     <div class="brand">Vola<span>ko</span></div>
     <div style="display:flex;gap:8px;align-items:center;">
       <span id="offline-badge" class="hidden" style="font-size:11px;background:var(--coral);color:#fff;padding:3px 9px;border-radius:10px;">Hors ligne</span>
+      <button class="btn small secondary" id="btn-open-missions" title="Missions" style="padding:8px 10px;">🧭</button>
       <button class="btn small secondary" id="btn-logout">Déconnexion</button>
     </div>
   </div>
@@ -333,6 +334,40 @@
     </div>
   </div>
 
+  <!-- ÉCRAN BUDGET COMMUN -->
+  <div id="screen-budget-commun" class="screen hidden">
+    <h2 class="page-title">Budget commun</h2>
+
+    <div id="bc-create" class="hidden">
+      <div class="card">
+        <p style="font-size:13px;color:var(--cream-dim);margin-top:0;">Crée un budget partagé avec quelqu'un qui a déjà un compte Volako. Vous pourrez tous les deux le consulter et le modifier, avec un historique de qui a fait quoi.</p>
+        <label>Email de l'autre personne</label>
+        <input type="email" id="bc-other-email" placeholder="exemple@email.com">
+        <label>Montant de départ (optionnel)</label>
+        <input type="number" id="bc-initial-amount" placeholder="Ex: 500000">
+        <div class="auth-error" id="bc-create-error"></div>
+        <button class="btn" id="btn-bc-create" style="margin-top:14px;">Créer le budget commun</button>
+      </div>
+    </div>
+
+    <div id="bc-view" class="hidden">
+      <div class="card balance-card">
+        <div class="balance-sub" id="bc-members-label">Partagé avec ...</div>
+        <div class="balance-amount" id="bc-amount">0 Ar</div>
+      </div>
+      <div class="card">
+        <div style="display:flex;gap:10px;">
+          <button class="btn" id="btn-bc-deposit">+ Ajouter</button>
+          <button class="btn secondary" id="btn-bc-withdraw">− Retirer</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="section-title" style="margin-top:0;">Historique</div>
+        <div id="bc-log"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ÉCRAN ADMIN -->
   <div id="screen-admin" class="screen hidden">
     <h2 class="page-title">Catégories</h2>
@@ -363,7 +398,7 @@
   <div class="bottom-nav">
     <button class="nav-item active" data-screen="accueil"><span class="ic">🏠</span>Accueil</button>
     <button class="nav-item" data-screen="depenses"><span class="ic">🧾</span>Détails</button>
-    <button class="nav-item" data-screen="missions"><span class="ic">🧭</span>Missions</button>
+    <button class="nav-item" data-screen="budget-commun"><span class="ic">🤝</span>Commun</button>
     <button class="nav-item" data-screen="graphiques"><span class="ic">📊</span>Graphiques</button>
     <button class="nav-item" data-screen="epargne"><span class="ic">🐷</span>Épargne</button>
     <button class="nav-item" data-screen="admin"><span class="ic">🏷️</span>Catégories</button>
@@ -482,7 +517,29 @@
     <input type="date" id="savings-date">
     <label>Motif</label>
     <input type="text" id="savings-motif" placeholder="Ex: urgence santé, réparation moto...">
+    <div id="savings-deduct-wrap" class="hidden">
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;">
+        <input type="checkbox" id="savings-deduct" style="width:auto;" checked> Déduire ce dépôt de mon budget (salaire/revenus)
+      </label>
+      <div style="font-size:11px;color:var(--cream-dim);margin-top:4px;">Décoche si cet argent n'était pas déjà compté dans ton budget (ex: tu le mets juste de côté sans que ça sorte de ton solde).</div>
+    </div>
     <button class="btn" id="btn-save-savings" style="margin-top:16px;">Valider</button>
+  </div>
+</div>
+
+<!-- MODAL : mouvement du budget commun -->
+<div id="modal-bc" class="modal-overlay hidden">
+  <div class="modal">
+    <button class="modal-close" id="close-modal-bc">×</button>
+    <h2 id="bc-modal-title">Ajouter au budget commun</h2>
+    <label>Montant (Ar)</label>
+    <input type="number" id="bc-amount-input" placeholder="Ex: 50000">
+    <label>Date</label>
+    <input type="date" id="bc-date">
+    <label>Motif</label>
+    <input type="text" id="bc-motif" placeholder="Ex: courses du mois, urgence...">
+    <div class="auth-error" id="bc-modal-error"></div>
+    <button class="btn" id="btn-bc-save" style="margin-top:16px;">Valider</button>
   </div>
 </div>
 </div><!-- /app-shell -->
@@ -580,6 +637,7 @@ function initFirebase(config){
       currentUser = null;
       dataLoaded = false;
       stopInactivityWatch();
+      stopSharedBudgetWatch();
       document.getElementById("app-shell").classList.add("hidden");
       document.getElementById("screen-load-error").classList.add("hidden");
       document.getElementById("screen-auth").classList.remove("hidden");
@@ -590,13 +648,26 @@ function initFirebase(config){
 
 let dataLoaded = false; // tant que false, saveState() refuse d'écrire sur Firestore
 
+function emailKey(email){
+  return email.trim().toLowerCase().replace(/[\/\.\#\$\[\]]/g, "_");
+}
+
 function loadUserData(){
   document.getElementById("screen-load-error").classList.add("hidden");
+
+  // Petit annuaire email → uid, pour pouvoir inviter quelqu'un par email
+  // dans un budget commun. Ce n'est pas sensible (juste un identifiant
+  // technique), donc on peut l'écrire sans attendre le chargement du reste.
+  fbDb.collection("userIndex").doc(emailKey(currentUser.email))
+    .set({ uid: currentUser.uid, email: currentUser.email }, { merge:true })
+    .catch(e=> console.warn("Écriture de l'annuaire impossible", e));
+
   fbDb.collection("users").doc(currentUser.uid).get().then(doc=>{
     state = Object.assign(defaultState(), doc.exists ? doc.data() : {});
     dataLoaded = true;
     if(!doc.exists) saveState();
     showApp();
+    startSharedBudgetWatch();
   }).catch(e=>{
     console.error("Chargement Firestore impossible", e);
     // IMPORTANT : on n'entre jamais dans l'app avec un état vide après une
@@ -863,6 +934,7 @@ document.querySelectorAll(".nav-item").forEach(btn=>{
   btn.addEventListener("click", ()=> showScreen(btn.dataset.screen));
 });
 document.getElementById("btn-see-all").addEventListener("click", ()=> showScreen("depenses"));
+document.getElementById("btn-open-missions").addEventListener("click", ()=> showScreen("missions"));
 
 function showScreen(name){
   currentScreen = name;
@@ -878,6 +950,7 @@ function renderCurrentScreen(){
   if(currentScreen==="missions") renderMissions();
   if(currentScreen==="graphiques") renderGraphiques();
   if(currentScreen==="epargne") renderEpargne();
+  if(currentScreen==="budget-commun") renderBudgetCommun();
   if(currentScreen==="admin") renderAdmin();
 }
 
@@ -1195,12 +1268,15 @@ function renderEpargne(){
       const sign = l.type==="depot" ? "+" : "−";
       const cls = l.type==="depot" ? "income" : "expense";
       const title = l.type==="depot" ? "Dépôt" : "Dépense (épargne)";
-      return `<div class="tx-item">
+      return `<div class="tx-item" style="cursor:pointer;" data-savings-log-id="${l.id}">
         <div class="tx-icon">🐷</div>
         <div class="tx-main"><div class="t1">${title}</div><div class="t2">${l.date}${l.motif ? " · "+l.motif : ""}</div></div>
         <div class="tx-amount ${cls}">${sign} ${fmtAr(l.amount)}</div>
       </div>`;
     }).join("");
+    container.querySelectorAll("[data-savings-log-id]").forEach(el=>{
+      el.addEventListener("click", ()=> editSavingsLog(el.dataset.savingsLogId));
+    });
   }
 
   // graphique d'évolution du solde épargne au fil des mouvements
@@ -1228,23 +1304,62 @@ function renderEpargne(){
   });
 }
 
+let editingSavingsLogId = null;
+
 document.getElementById("btn-savings-deposit").addEventListener("click", ()=>{
   savingsAction = "deposit";
+  editingSavingsLogId = null;
   document.getElementById("savings-modal-title").textContent = "Déposer dans l'épargne";
   document.getElementById("savings-date").value = todayISO();
   document.getElementById("savings-amount").value = "";
   document.getElementById("savings-motif").value = "";
+  document.getElementById("savings-deduct-wrap").classList.remove("hidden");
+  document.getElementById("savings-deduct").checked = true;
   openModal("modal-savings");
 });
 document.getElementById("btn-savings-spend").addEventListener("click", ()=>{
   savingsAction = "spend";
+  editingSavingsLogId = null;
   document.getElementById("savings-modal-title").textContent = "Dépenser depuis l'épargne";
   document.getElementById("savings-date").value = todayISO();
   document.getElementById("savings-amount").value = "";
   document.getElementById("savings-motif").value = "";
+  document.getElementById("savings-deduct-wrap").classList.add("hidden");
   openModal("modal-savings");
 });
 document.getElementById("close-modal-savings").addEventListener("click", ()=> closeModal("modal-savings"));
+
+function editSavingsLog(logId){
+  const entry = state.savings.log.find(l=>l.id===logId);
+  if(!entry) return;
+  const sign = entry.type==="depot" ? "+" : "−";
+  const choice = prompt(
+    `Mouvement du ${entry.date} : ${sign}${entry.amount} Ar${entry.motif ? " ("+entry.motif+")" : ""}\n\n` +
+    `Tape le nouveau montant pour le modifier, ou "supprimer" pour l'effacer (annuler = ne rien faire) :`,
+    entry.amount
+  );
+  if(choice===null) return;
+  const trimmed = choice.trim().toLowerCase();
+
+  if(trimmed==="supprimer"){
+    if(!confirm("Supprimer définitivement ce mouvement ?")) return;
+    state.savings.balance += (entry.type==="depot" ? -entry.amount : entry.amount);
+    state.savings.log = state.savings.log.filter(l=>l.id!==logId);
+    // si ce dépôt avait créé une dépense liée dans le budget courant, on la laisse
+    // intacte (elle est éditable/supprimable depuis l'onglet Détails si besoin).
+    saveState();
+    renderEpargne();
+    return;
+  }
+
+  const newAmount = parseFloat(choice);
+  if(isNaN(newAmount) || newAmount<=0){ alert("Montant invalide."); return; }
+  const delta = newAmount - entry.amount;
+  state.savings.balance += (entry.type==="depot" ? delta : -delta);
+  entry.amount = newAmount;
+  saveState();
+  renderEpargne();
+}
 
 document.getElementById("btn-save-savings").addEventListener("click", ()=>{
   const amount = parseFloat(document.getElementById("savings-amount").value);
@@ -1253,12 +1368,15 @@ document.getElementById("btn-save-savings").addEventListener("click", ()=>{
   if(isNaN(amount) || amount<=0){ alert("Indique un montant valide."); return; }
 
   if(savingsAction==="deposit"){
-    // le dépôt sort du budget courant : on l'enregistre comme une dépense
-    // catégorisée "Épargne", qui alimente le solde de l'épargne à part.
-    ensureSavingsCategory();
-    state.transactions.push({ id:uid(), type:"expense", amount, category:"Épargne", date, motif, missionId:null, duration:1 });
+    const deduct = document.getElementById("savings-deduct").checked;
+    if(deduct){
+      // le dépôt sort du budget courant : on l'enregistre comme une dépense
+      // catégorisée "Épargne", qui alimente le solde de l'épargne à part.
+      ensureSavingsCategory();
+      state.transactions.push({ id:uid(), type:"expense", amount, category:"Épargne", date, motif, missionId:null, duration:1 });
+    }
     state.savings.balance += amount;
-    state.savings.log.push({ id:uid(), type:"depot", amount, date, motif });
+    state.savings.log.push({ id:uid(), type:"depot", amount, date, motif, deducted:deduct });
   } else {
     if(amount > state.savings.balance && !confirm("Le montant dépasse le solde épargne actuel. Continuer quand même ?")) return;
     state.savings.balance -= amount;
@@ -1268,6 +1386,144 @@ document.getElementById("btn-save-savings").addEventListener("click", ()=>{
   saveState();
   closeModal("modal-savings");
   renderEpargne();
+});
+
+/* ================= BUDGET COMMUN ================= */
+let sharedBudget = null;      // {id, members, memberEmails, amount, log}
+let sharedBudgetUnsub = null;
+let bcAction = "deposit";
+
+function startSharedBudgetWatch(){
+  if(sharedBudgetUnsub) sharedBudgetUnsub();
+  sharedBudgetUnsub = fbDb.collection("sharedBudgets")
+    .where("members", "array-contains", currentUser.uid)
+    .limit(1)
+    .onSnapshot(snap=>{
+      sharedBudget = snap.empty ? null : Object.assign({ id: snap.docs[0].id }, snap.docs[0].data());
+      if(currentScreen==="budget-commun") renderBudgetCommun();
+    }, e=> console.warn("Écoute du budget commun impossible", e));
+}
+
+function stopSharedBudgetWatch(){
+  if(sharedBudgetUnsub){ sharedBudgetUnsub(); sharedBudgetUnsub = null; }
+  sharedBudget = null;
+}
+
+function renderBudgetCommun(){
+  const createEl = document.getElementById("bc-create");
+  const viewEl = document.getElementById("bc-view");
+
+  if(!sharedBudget){
+    createEl.classList.remove("hidden");
+    viewEl.classList.add("hidden");
+    return;
+  }
+  createEl.classList.add("hidden");
+  viewEl.classList.remove("hidden");
+
+  const others = sharedBudget.memberEmails.filter(e=>e!==currentUser.email);
+  document.getElementById("bc-members-label").textContent = others.length
+    ? "Partagé avec " + others.join(", ")
+    : "Budget commun";
+  document.getElementById("bc-amount").textContent = fmtAr(sharedBudget.amount);
+
+  const log = (sharedBudget.log||[]).slice().sort((a,b)=> b.date.localeCompare(a.date));
+  const logEl = document.getElementById("bc-log");
+  if(log.length===0){
+    logEl.innerHTML = `<div class="empty">Aucun mouvement pour l'instant.</div>`;
+  } else {
+    logEl.innerHTML = log.map(l=>{
+      const sign = l.type==="depot" ? "+" : "−";
+      const cls = l.type==="depot" ? "income" : "expense";
+      const who = l.uid===currentUser.uid ? "Toi" : l.email;
+      return `<div class="tx-item">
+        <div class="tx-icon">🤝</div>
+        <div class="tx-main"><div class="t1">${who}</div><div class="t2">${l.date}${l.motif ? " · "+l.motif : ""}</div></div>
+        <div class="tx-amount ${cls}">${sign} ${fmtAr(l.amount)}</div>
+      </div>`;
+    }).join("");
+  }
+}
+
+document.getElementById("btn-bc-create").addEventListener("click", ()=>{
+  const email = document.getElementById("bc-other-email").value.trim().toLowerCase();
+  const initial = parseFloat(document.getElementById("bc-initial-amount").value) || 0;
+  const errEl = document.getElementById("bc-create-error");
+  errEl.textContent = "";
+  if(!email){ errEl.textContent = "Indique l'email de l'autre personne."; return; }
+  if(email===currentUser.email.toLowerCase()){ errEl.textContent = "Tu ne peux pas te lier à toi-même."; return; }
+
+  fbDb.collection("userIndex").doc(emailKey(email)).get().then(doc=>{
+    if(!doc.exists){
+      errEl.textContent = "Aucun compte Volako trouvé avec cet email. Demande à cette personne de se connecter au moins une fois dans l'app.";
+      return;
+    }
+    const other = doc.data();
+    const initialLog = initial>0 ? [{
+      id:uid(), uid:currentUser.uid, email:currentUser.email,
+      type:"depot", amount:initial, date:todayISO(), motif:"Création du budget commun"
+    }] : [];
+    return fbDb.collection("sharedBudgets").add({
+      members: [currentUser.uid, other.uid],
+      memberEmails: [currentUser.email, other.email],
+      amount: initial,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      log: initialLog
+    });
+  }).then(ref=>{
+    if(!ref) return; // erreur déjà affichée au-dessus
+    document.getElementById("bc-other-email").value = "";
+    document.getElementById("bc-initial-amount").value = "";
+  }).catch(e=>{
+    errEl.textContent = "Erreur : " + e.message;
+  });
+});
+
+document.getElementById("btn-bc-deposit").addEventListener("click", ()=>{
+  bcAction = "deposit";
+  document.getElementById("bc-modal-title").textContent = "Ajouter au budget commun";
+  document.getElementById("bc-date").value = todayISO();
+  document.getElementById("bc-amount-input").value = "";
+  document.getElementById("bc-motif").value = "";
+  document.getElementById("bc-modal-error").textContent = "";
+  openModal("modal-bc");
+});
+document.getElementById("btn-bc-withdraw").addEventListener("click", ()=>{
+  bcAction = "withdraw";
+  document.getElementById("bc-modal-title").textContent = "Retirer du budget commun";
+  document.getElementById("bc-date").value = todayISO();
+  document.getElementById("bc-amount-input").value = "";
+  document.getElementById("bc-motif").value = "";
+  document.getElementById("bc-modal-error").textContent = "";
+  openModal("modal-bc");
+});
+document.getElementById("close-modal-bc").addEventListener("click", ()=> closeModal("modal-bc"));
+
+document.getElementById("btn-bc-save").addEventListener("click", ()=>{
+  const amount = parseFloat(document.getElementById("bc-amount-input").value);
+  const date = document.getElementById("bc-date").value || todayISO();
+  const motif = document.getElementById("bc-motif").value.trim();
+  const errEl = document.getElementById("bc-modal-error");
+  errEl.textContent = "";
+  if(isNaN(amount) || amount<=0){ errEl.textContent = "Montant invalide."; return; }
+  if(!sharedBudget) return;
+
+  const entry = {
+    id: uid(), uid: currentUser.uid, email: currentUser.email,
+    type: bcAction==="deposit" ? "depot" : "retrait",
+    amount, date, motif
+  };
+
+  // Opérations atomiques : sûres même si l'autre personne modifie le budget
+  // au même moment (pas de risque d'écraser son mouvement à elle).
+  fbDb.collection("sharedBudgets").doc(sharedBudget.id).update({
+    amount: firebase.firestore.FieldValue.increment(bcAction==="deposit" ? amount : -amount),
+    log: firebase.firestore.FieldValue.arrayUnion(entry)
+  }).then(()=>{
+    closeModal("modal-bc");
+  }).catch(e=>{
+    errEl.textContent = "Erreur : " + e.message;
+  });
 });
 
 /* ================= GRAPHIQUES ================= */
