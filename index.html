@@ -148,6 +148,17 @@
 <body>
 
 <!-- ÉCRAN : configuration Firebase (une seule fois, avant tout) -->
+<div id="screen-splash" class="auth-wrap">
+  <h1>Vola<span style="color:var(--gold-2)">ko</span></h1>
+  <div style="display:flex;justify-content:center;margin-top:18px;">
+    <div style="width:34px;height:34px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--gold);animation:spin .8s linear infinite;"></div>
+  </div>
+  <div id="splash-slow" class="hidden" style="text-align:center;font-size:12.5px;color:var(--cream-dim);margin-top:18px;">
+    Ça prend plus de temps que prévu — vérifie ta connexion internet (certains wifi bloquent l'accès à Firebase).
+  </div>
+</div>
+<style>@keyframes spin{to{transform:rotate(360deg)}}</style>
+
 <div id="screen-fbconfig" class="auth-wrap hidden">
   <h1>Vola<span style="color:var(--gold-2)">ko</span></h1>
   <div class="sub">Colle la configuration de ton projet Firebase pour activer la synchronisation et les comptes.</div>
@@ -572,6 +583,7 @@ function initFirebase(config){
       document.getElementById("app-shell").classList.add("hidden");
       document.getElementById("screen-load-error").classList.add("hidden");
       document.getElementById("screen-auth").classList.remove("hidden");
+      document.getElementById("screen-splash").classList.add("hidden");
     }
   });
 }
@@ -591,11 +603,13 @@ function loadUserData(){
     // erreur — ça empêche d'écraser accidentellement les vraies données au
     // prochain enregistrement. On propose juste de réessayer.
     document.getElementById("screen-load-error").classList.remove("hidden");
+    document.getElementById("screen-splash").classList.add("hidden");
   });
 }
 
 function showApp(){
   document.getElementById("app-shell").classList.remove("hidden");
+  document.getElementById("screen-splash").classList.add("hidden");
   renderCurrentScreen();
   checkWeeklyRecap();
   checkMonthlyRecap();
@@ -788,6 +802,12 @@ function updateOfflineBadge(){
 window.addEventListener("online", updateOfflineBadge);
 window.addEventListener("offline", updateOfflineBadge);
 updateOfflineBadge();
+
+setTimeout(()=>{
+  if(!document.getElementById("screen-splash").classList.contains("hidden")){
+    document.getElementById("splash-slow").classList.remove("hidden");
+  }
+}, 8000);
 
 boot();
 
