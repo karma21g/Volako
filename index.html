@@ -196,6 +196,7 @@
       Impossible de charger tes données en ce moment. Par sécurité, l'app ne s'ouvre pas tant que
       tes vraies données ne sont pas bien récupérées (ça évite d'écraser quoi que ce soit par erreur).
     </div>
+    <div id="load-error-detail" style="font-size:11px;color:var(--cream-dim);opacity:.8;margin-bottom:14px;word-break:break-word;"></div>
     <button class="btn" id="btn-retry-load">Réessayer</button>
   </div>
 </div>
@@ -662,19 +663,44 @@ function loadUserData(){
     .set({ uid: currentUser.uid, email: currentUser.email }, { merge:true })
     .catch(e=> console.warn("Écriture de l'annuaire impossible", e));
 
-  fbDb.collection("users").doc(currentUser.uid).get().then(doc=>{
-    state = Object.assign(defaultState(), doc.exists ? doc.data() : {});
-    dataLoaded = true;
-    if(!doc.exists) saveState();
-    showApp();
-    startSharedBudgetWatch();
-  }).catch(e=>{
-    console.error("Chargement Firestore impossible", e);
-    // IMPORTANT : on n'entre jamais dans l'app avec un état vide après une
-    // erreur — ça empêche d'écraser accidentellement les vraies données au
-    // prochain enregistrement. On propose juste de réessayer.
+  function showLoadError(kind, e){
+    console.error(kind, e);
+    const code = (e && e.code) ? e.code : "";
+    const msg = (e && e.message) ? e.message : String(e);
+    document.getElementById("load-error-detail").textContent =
+      "Détail technique (" + kind + ") : " + (code ? code + " — " : "") + msg;
     document.getElementById("screen-load-error").classList.remove("hidden");
     document.getElementById("screen-splash").classList.add("hidden");
+  }
+
+  fbDb.collection("users").doc(currentUser.uid).get().then(doc=>{
+    // Fusion en profondeur : un ancien compte sans certains champs ne doit pas faire planter l'affichage
+    const base = defaultState();
+    const saved = doc.exists ? doc.data() : {};
+    state = Object.assign(base, saved);
+    state.notifState = Object.assign(defaultState().notifState, saved.notifState || {});
+    state.savings = Object.assign(defaultState().savings, saved.savings || {});
+    if(!Array.isArray(state.savings.log)) state.savings.log = [];
+    if(!Array.isArray(state.transactions)) state.transactions = [];
+    if(!Array.isArray(state.missions)) state.missions = [];
+    if(!Array.isArray(state.categories)) state.categories = defaultState().categories;
+    if(!state.categoryIcons || typeof state.categoryIcons !== "object") state.categoryIcons = {};
+    dataLoaded = true;   // les données sont bien lues : à partir d'ici, l'écriture est sûre
+    if(!doc.exists) saveState();
+
+    // L'affichage est isolé : une erreur d'affichage n'est plus confondue avec un échec de chargement
+    try{
+      showApp();
+    }catch(e){
+      showLoadError("affichage", e);
+      return;
+    }
+    try{ startSharedBudgetWatch(); }
+    catch(e){ console.warn("Budget commun indisponible", e); }
+  }, e=>{
+    // IMPORTANT : on n'entre jamais dans l'app avec un état vide après une
+    // erreur de lecture — ça empêche d'écraser les vraies données.
+    showLoadError("lecture Firestore", e);
   });
 }
 
