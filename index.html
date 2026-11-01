@@ -616,6 +616,10 @@ function initFirebase(config){
     fbApp = firebase.initializeApp(config);
     fbAuth = firebase.auth();
     fbDb = firebase.firestore();
+    // Réseaux mobiles faibles ou filtrés : si la connexion temps réel (WebChannel) est bloquée,
+    // Firestore bascule automatiquement sur une connexion plus classique (long polling).
+    try{ fbDb.settings({ experimentalAutoDetectLongPolling: true, merge: true }); }
+    catch(e){ console.warn("Réglage réseau Firestore impossible", e); }
     // Cache local des données + file d'attente des écritures : l'app reste
     // utilisable hors ligne, et tout se resynchronise seul au retour du réseau.
     fbDb.enablePersistence({ synchronizeTabs: true }).catch(e=>{
