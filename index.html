@@ -575,12 +575,28 @@ function loadLocalState(){
 
 // saveState() reste l'unique point d'écriture utilisé partout dans l'app.
 // Selon le contexte, elle écrit sur Firestore (compte connecté) ou en local (mode démo).
+// Copie locale des données du compte : permet d'ouvrir l'app sans réseau.
+const LOCAL_CACHE_PREFIX = "volako_cache_";
+function readLocalCache(uid){
+  try{ const raw = localStorage.getItem(LOCAL_CACHE_PREFIX + uid); return raw ? JSON.parse(raw) : null; }
+  catch(e){ return null; }
+}
+function writeLocalCache(){
+  if(!currentUser) return;
+  try{ localStorage.setItem(LOCAL_CACHE_PREFIX + currentUser.uid, JSON.stringify(state)); }
+  catch(e){ console.warn("Copie locale impossible", e); }
+}
+function clearLocalCache(uid){
+  try{ localStorage.removeItem(LOCAL_CACHE_PREFIX + uid); }catch(e){}
+}
+
 function saveState(){
   if(fbDb && currentUser){
     if(!dataLoaded){
       console.warn("Écriture Firestore bloquée : les données n'ont pas encore été chargées avec succès.");
       return;
     }
+    writeLocalCache();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(()=>{
       fbDb.collection("users").doc(currentUser.uid).set(state)
@@ -639,6 +655,7 @@ function initFirebase(config){
       document.getElementById("screen-auth").classList.add("hidden");
       loadUserData();
     } else {
+      if(currentUser) clearLocalCache(currentUser.uid);
       currentUser = null;
       dataLoaded = false;
       stopInactivityWatch();
@@ -677,10 +694,9 @@ function loadUserData(){
     document.getElementById("screen-splash").classList.add("hidden");
   }
 
-  fbDb.collection("users").doc(currentUser.uid).get().then(doc=>{
+  function applyLoaded(saved, exists){
     // Fusion en profondeur : un ancien compte sans certains champs ne doit pas faire planter l'affichage
     const base = defaultState();
-    const saved = doc.exists ? doc.data() : {};
     state = Object.assign(base, saved);
     state.notifState = Object.assign(defaultState().notifState, saved.notifState || {});
     state.savings = Object.assign(defaultState().savings, saved.savings || {});
@@ -690,7 +706,8 @@ function loadUserData(){
     if(!Array.isArray(state.categories)) state.categories = defaultState().categories;
     if(!state.categoryIcons || typeof state.categoryIcons !== "object") state.categoryIcons = {};
     dataLoaded = true;   // les données sont bien lues : à partir d'ici, l'écriture est sûre
-    if(!doc.exists) saveState();
+    if(!exists) saveState();
+    writeLocalCache();
 
     // L'affichage est isolé : une erreur d'affichage n'est plus confondue avec un échec de chargement
     try{
@@ -701,8 +718,26 @@ function loadUserData(){
     }
     try{ startSharedBudgetWatch(); }
     catch(e){ console.warn("Budget commun indisponible", e); }
+  }
+
+  // Copie locale des dernières données connues de CE compte (sur cet appareil).
+  const cached = readLocalCache(currentUser.uid);
+
+  // Hors ligne connu et copie locale disponible : on ouvre tout de suite, sans attendre.
+  if(!navigator.onLine && cached){
+    applyLoaded(cached, true);
+    return;
+  }
+
+  fbDb.collection("users").doc(currentUser.uid).get().then(doc=>{
+    applyLoaded(doc.exists ? doc.data() : {}, doc.exists);
   }, e=>{
-    // IMPORTANT : on n'entre jamais dans l'app avec un état vide après une
+    // Réseau indisponible mais copie locale connue : on ouvre l'app avec elle.
+    if(e && e.code === "unavailable" && cached){
+      applyLoaded(cached, true);
+      return;
+    }
+    // IMPORTANT : sinon, on n'entre jamais dans l'app avec un état vide après une
     // erreur de lecture — ça empêche d'écraser les vraies données.
     showLoadError("lecture Firestore", e);
   });
